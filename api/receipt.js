@@ -1,15 +1,17 @@
-// Vercel serverless function: reads a receipt photo with Claude.
-// The API key stays on the server (Vercel environment variable ANTHROPIC_API_KEY),
+// Vercel serverless function: reads a receipt photo with Gemini.
+// The API key stays on the server (Vercel environment variable GEMINI_API_KEY),
 // so it never appears in the web page.
+
+const MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'POST only' });
   }
 
-  const apiKey = process.env.ANTHROPIC_API_KEY;
+  const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
-    return res.status(500).json({ error: 'ANTHROPIC_API_KEY is not set in Vercel' });
+    return res.status(500).json({ error: 'GEMINI_API_KEY is not set in Vercel' });
   }
 
   const { image, mediaType } = req.body || {};
@@ -27,32 +29,30 @@ export default async function handler(req, res) {
     '가격은 쉼표 없는 숫자(원)로 쓰고, 읽을 수 없는 값은 null로 쓰세요.';
 
   try {
-    const r = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: {
-        'x-api-key': apiKey,
-        'anthropic-version': '2023-06-01',
-        'content-type': 'application/json'
-      },
-      body: JSON.stringify({
-        model: 'claude-haiku-5-5',
-        max_tokens: 1024,
-        messages: [{
-          role: 'user',
-          content: [
-            { type: 'image', source: { type: 'base64', media_type: mediaType, data: image } },
-            { type: 'text', text: prompt }
-          ]
-        }]
-      })
-    });
+    const r = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`,
+      {
+        method: 'POST',
+        headers: { 'x-goog-api-key': apiKey, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{
+            parts: [
+              { inline_data: { mime_type: mediaType, data: image } },
+              { text: prompt }
+            ]
+          }],
+          generationConfig: { responseMimeType: 'application/json' }
+        })
+      }
+    );
 
     const data = await r.json();
     if (!r.ok) {
-      return res.status(502).json({ error: data?.error?.message || 'Claude API error' });
+      return res.status(502).json({ error: data?.error?.message || 'Gemini API error' });
     }
 
-    const text = (data.content || []).map(b => b.text || '').join('');
+    const parts = data?.candidates?.[0]?.content?.parts || [];
+    const text = parts.map(p => p.text || '').join('');
     const json = text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1);
     return res.status(200).json(JSON.parse(json));
   } catch (e) {
